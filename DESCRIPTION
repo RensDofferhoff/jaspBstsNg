@@ -14,15 +14,11 @@ Imports:
     Boom,
     BoomSpikeSlab,
     bsts,
-    grDevices,
     jaspBayesNg,
     jaspGraphsNg,
     jaspNg,
     jaspStatsNg,
-    matrixStats,
-    reshape2,
-    stats,
-    utils
+    stats
 Suggests:
     jsonlite,
     testthat

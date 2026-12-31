@@ -6,15 +6,6 @@
 # - Lazy `data.frame` inside `vl_chart()` for automatic >3,000-row Arrow sidecars
 # - Explicit temporal/text helpers; `legends.length >= 1` on multi-series plots
 
-# Format time vector for Vega-Lite (RFC 3339 UTC ISO strings for dates, numeric otherwise).
-.bsts_time_for_vl <- function(t_vals, is_date) {
-  if (isTRUE(is_date)) {
-    jaspNg::jasp_format_time_value(t_vals, is_date = TRUE, format = "iso")
-  } else {
-    as.numeric(t_vals)
-  }
-}
-
 # 1. Credible-interval ribbon + mean line (+ optional selectable observed points or hlines).
 .bsts_plot_ribbon_line <- function(t_vals, mean_vec, lo_vec, hi_vec,
                                    is_date = FALSE,
@@ -30,11 +21,9 @@
                                    title = "",
                                    width = 560L,
                                    height = 320L) {
-  t_vl <- .bsts_time_for_vl(t_vals, is_date)
   hl_fin <- unique(as.numeric(hlines)[is.finite(as.numeric(hlines))])
-
   jaspGraphsNg::jg_ribbon_line(
-    t          = t_vl,
+    t          = t_vals,
     mean       = as.numeric(mean_vec),
     lo         = as.numeric(lo_vec),
     hi         = as.numeric(hi_vec),
@@ -44,7 +33,7 @@
     x_label    = x_label,
     y_label    = y_label,
     line_label = line_label,
-    obs_t      = if (!is.null(obs_y)) t_vl else NULL,
+    obs_t      = if (!is.null(obs_y)) t_vals else NULL,
     obs_y      = if (!is.null(obs_y)) as.numeric(obs_y) else NULL,
     obs_label  = obs_label,
     obs_mode   = "points",
@@ -57,6 +46,18 @@
   )
 }
 
+# Summarize an (M_ret x T) draw matrix and build its credible-interval ribbon + mean line plot.
+.bsts_plot_draw_ribbon <- function(mat, t_vals, ci_level = 0.95, ...) {
+  summ <- .bsts_summarize_draw_matrix(mat, ci_level = ci_level)
+  .bsts_plot_ribbon_line(
+    t_vals   = t_vals,
+    mean_vec = summ$mean,
+    lo_vec   = summ$lo,
+    hi_vec   = summ$hi,
+    ...
+  )
+}
+
 # 2. Component States Plot: vertically stacked per-component ribbon+line panels (independent y).
 .bsts_plot_component_states <- function(comp_names, comp_mats, t_vals,
                                         is_date = FALSE,
@@ -66,20 +67,11 @@
                                         width = 560L,
                                         panel_height = 190L) {
   n_comp <- length(comp_mats)
-  alpha2 <- (1.0 - ci_level) / 2.0
-  probs  <- c(alpha2, 1.0 - alpha2)
-
-  panels <- vector("list", n_comp)
-  for (i in seq_len(n_comp)) {
-    mat <- comp_mats[[i]]
-    mean_v <- colMeans(mat, na.rm = TRUE)
-    mean_v[!is.finite(mean_v)] <- NA_real_
-    qs <- .bsts_col_quantiles(mat, probs = probs)
-    panels[[i]] <- .bsts_plot_ribbon_line(
+  panels <- lapply(seq_len(n_comp), function(i) {
+    .bsts_plot_draw_ribbon(
+      mat       = comp_mats[[i]],
       t_vals    = t_vals,
-      mean_vec  = mean_v,
-      lo_vec    = qs$lo,
-      hi_vec    = qs$hi,
+      ci_level  = ci_level,
       is_date   = is_date,
       time_meta = time_meta,
       y_meta    = y_meta,
@@ -89,7 +81,7 @@
       width     = width,
       height    = panel_height
     )
-  }
+  })
 
   if (n_comp == 1L) {
     return(list(spec = panels[[1L]], height = as.integer(panel_height + 40L)))
@@ -107,13 +99,12 @@
                                   y_meta = NULL,
                                   width = 560L,
                                   height = 340L) {
-  n_obs <- length(y_orig)
-  h     <- length(pred$mean)
+  n_obs   <- length(y_orig)
+  h       <- length(pred$mean)
   x_title <- if (isTRUE(has_time_assigned)) "Observation step" else "Time"
   y_title <- "Observed and predicted values"
-
-  obs_t <- as.numeric(seq_len(n_obs))
-  fc_t  <- as.numeric(seq.int(n_obs + 1L, length.out = h))
+  obs_t   <- as.numeric(seq_len(n_obs))
+  fc_t    <- as.numeric(seq.int(n_obs + 1L, length.out = h))
 
   if (h >= 2L) {
     return(jaspGraphsNg::jg_ribbon_line(
@@ -138,77 +129,47 @@
     ))
   }
 
-  # horizon == 1: render visible 95% CrI bar + forecast point alongside Observed line & Series legend
+  # horizon == 1: jg_ribbon_line draws zero-width area/line for a 1-point series,
+  # so emit a visible 95% CrI rule + forecast circle with shared Series legend.
   y_num <- as.numeric(y_orig)
   all_y <- c(y_num, pred$mean, pred$lower, pred$upper)
   all_y <- all_y[is.finite(all_y)]
   if (length(all_y) == 0L) all_y <- c(0.0, 1.0)
-  y_lo <- min(all_y)
-  y_hi <- max(all_y)
-  y_pad <- if (y_hi > y_lo) 0.05 * (y_hi - y_lo) else 1.0
-  y_scale <- jaspGraphsNg::vl_scale(domain = c(y_lo - y_pad, y_hi + y_pad), zero = FALSE)
-  x_scale <- jaspGraphsNg::vl_scale(zero = FALSE)
-
-  series_dom <- c("Observed", "Predicted")
-  color_enc <- jaspGraphsNg::vl_n(
-    "series",
-    title  = "Series",
-    sort   = series_dom,
-    scale  = jaspGraphsNg::vl_scale(domain = series_dom),
+  y_rng   <- range(all_y)
+  y_pad   <- if (y_rng[2L] > y_rng[1L]) 0.05 * diff(y_rng) else 1.0
+  y_scale <- jaspGraphsNg::vl_scale(domain = c(y_rng[1L] - y_pad, y_rng[2L] + y_pad), zero = FALSE)
+  x_enc   <- jaspGraphsNg::vl_q("t", title = x_title, scale = jaspGraphsNg::vl_scale(zero = FALSE))
+  y_enc   <- function(fld) jaspGraphsNg::vl_q(fld, title = y_title, scale = y_scale)
+  dom     <- c("Observed", "Predicted")
+  col_enc <- jaspGraphsNg::vl_n(
+    "series", title = "Series", sort = dom,
+    scale = jaspGraphsNg::vl_scale(domain = dom),
     legend = jaspGraphsNg::vl_legend(title = "Series")
   )
-  x_enc <- jaspGraphsNg::vl_q("t", title = x_title, scale = x_scale)
 
-  obs_df <- data.frame(
-    step   = seq.int(0L, length.out = n_obs),
-    t      = obs_t,
-    y      = y_num,
-    series = rep("Observed", n_obs),
-    stringsAsFactors = FALSE
-  )
-  fc_df <- data.frame(
-    t      = fc_t,
-    y      = as.numeric(pred$mean),
-    lo     = as.numeric(pred$lower),
-    hi     = as.numeric(pred$upper),
-    series = "Predicted",
-    stringsAsFactors = FALSE
-  )
-  cut_df <- data.frame(t = as.numeric(n_obs))
+  obs_df <- data.frame(step = seq.int(0L, length.out = n_obs), t = obs_t, y = y_num, series = rep("Observed", n_obs), stringsAsFactors = FALSE)
+  fc_df  <- data.frame(t = fc_t, y = as.numeric(pred$mean), lo = as.numeric(pred$lower), hi = as.numeric(pred$upper), series = "Predicted", stringsAsFactors = FALSE)
 
-  l_cut <- jaspGraphsNg::vl_chart(cut_df) |>
+  l_cut <- jaspGraphsNg::vl_chart(data.frame(t = as.numeric(n_obs))) |>
     jaspGraphsNg::vl_mark_rule(strokeDash = c(5, 4), strokeWidth = 1.2, opacity = 0.7, clip = TRUE) |>
     jaspGraphsNg::vl_encode(x = x_enc)
-
   l_obs <- jaspGraphsNg::vl_chart(obs_df) |>
     jaspGraphsNg::vl_mark_line(strokeWidth = 1.8, clip = TRUE) |>
     jaspGraphsNg::vl_encode(
-      x     = x_enc,
-      y     = jaspGraphsNg::vl_q("y", title = y_title, scale = y_scale),
-      color = color_enc,
-      order = jaspGraphsNg::vl_q("step"),
+      x = x_enc, y = y_enc("y"), color = col_enc, order = jaspGraphsNg::vl_q("step"),
       tooltip = list(
         jaspGraphsNg::vl_tooltip("series:N", title = "Series"),
         jaspGraphsNg::vl_tooltip("t:Q", format = ".0f", title = x_title),
         jaspGraphsNg::vl_tooltip("y:Q", format = ".4f", title = "Value")
       )
     )
-
   l_bar <- jaspGraphsNg::vl_chart(fc_df) |>
     jaspGraphsNg::vl_mark_rule(strokeWidth = 2.5, opacity = 0.75, clip = TRUE) |>
-    jaspGraphsNg::vl_encode(
-      x     = x_enc,
-      y     = jaspGraphsNg::vl_q("lo", title = y_title, scale = y_scale),
-      y2    = jaspGraphsNg::vl_field("hi"),
-      color = color_enc
-    )
-
+    jaspGraphsNg::vl_encode(x = x_enc, y = y_enc("lo"), y2 = jaspGraphsNg::vl_field("hi"), color = col_enc)
   l_pt <- jaspGraphsNg::vl_chart(fc_df) |>
     jaspGraphsNg::vl_mark_circle(size = 56, clip = TRUE) |>
     jaspGraphsNg::vl_encode(
-      x     = x_enc,
-      y     = jaspGraphsNg::vl_q("y", title = y_title, scale = y_scale),
-      color = color_enc,
+      x = x_enc, y = y_enc("y"), color = col_enc,
       tooltip = list(
         jaspGraphsNg::vl_tooltip("series:N", title = "Series"),
         jaspGraphsNg::vl_tooltip("t:Q", format = ".0f", title = x_title),
@@ -224,20 +185,19 @@
     jaspGraphsNg::vl_properties(width = as.integer(width), height = as.integer(height))
 }
 
-# 4. Probabilistic Control Plot: P(state_t > UL) over time on [0, 1].
+# 4. Probabilistic Control Plot: P(state_t > UL) over time on fixed [0, 1] y-domain.
 .bsts_plot_control_probability <- function(t_vals, probs,
                                            is_date = FALSE,
                                            time_meta = NULL,
                                            width = 560L,
                                            height = 320L) {
-  t_vl <- .bsts_time_for_vl(t_vals, is_date)
+  t_vl <- jaspNg::jasp_format_time_value(t_vals, is_date = isTRUE(is_date), format = "iso")
   df <- data.frame(
     step = seq.int(0L, length.out = length(t_vl)),
     t    = t_vl,
     prob = as.numeric(probs),
     stringsAsFactors = FALSE
   )
-
   x_pair <- jaspGraphsNg::jg_time_axis_encoding("t", "Time", is_date = isTRUE(is_date), time_meta = time_meta)
 
   jaspGraphsNg::vl_chart(df) |>

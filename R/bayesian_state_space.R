@@ -16,11 +16,11 @@ SeasonalityItemOptions <- jaspNg::jasp_options(
 
 BayesianStateSpaceOptions <- jaspNg::jasp_options(
   # Variable assignment
-  dependent    = jaspNg::opt_var(default = NULL),
-  covariates   = jaspNg::opt_vars(default = character(0)),
+  dependent     = jaspNg::opt_var(default = NULL),
+  covariates    = jaspNg::opt_vars(default = character(0)),
   fixed_factors = jaspNg::opt_vars(default = character(0)),
-  time         = jaspNg::opt_var(default = NULL),
-  model_terms  = jaspNg::opt_terms(default = list(), include_nuisance = TRUE),
+  time          = jaspNg::opt_var(default = NULL),
+  model_terms   = jaspNg::opt_terms(default = list(), include_nuisance = TRUE),
 
   # Output
   posterior_summary_table    = jaspNg::opt_bool(default = FALSE),
@@ -29,17 +29,17 @@ BayesianStateSpaceOptions <- jaspNg::jasp_options(
   expected_predictors        = jaspNg::opt_number(default = 1.0),
 
   # Model components
-  autoregressive_component         = jaspNg::opt_bool(default = FALSE),
-  lag_selection_method             = jaspNg::opt_enum(c("manual", "auto"), default = "manual", alias = "autoregressiveLagSelectionMethod"),
-  lags                             = jaspNg::opt_int(default = 1L, alias = "autoregressiveLags"),
-  max_lags                         = jaspNg::opt_int(default = 1L, alias = "autoregressiveMaxLags"),
-  local_level_component            = jaspNg::opt_bool(default = TRUE),
-  local_linear_trend_component     = jaspNg::opt_bool(default = FALSE),
-  semi_local_linear_trend_component = jaspNg::opt_bool(default = FALSE),
+  autoregressive_component             = jaspNg::opt_bool(default = FALSE),
+  lag_selection_method                 = jaspNg::opt_enum(c("manual", "auto"), default = "manual", alias = "autoregressiveLagSelectionMethod"),
+  lags                                 = jaspNg::opt_int(default = 1L, alias = "autoregressiveLags"),
+  max_lags                             = jaspNg::opt_int(default = 1L, alias = "autoregressiveMaxLags"),
+  local_level_component                = jaspNg::opt_bool(default = TRUE),
+  local_linear_trend_component         = jaspNg::opt_bool(default = FALSE),
+  semi_local_linear_trend_component    = jaspNg::opt_bool(default = FALSE),
   student_local_linear_trend_component = jaspNg::opt_bool(default = FALSE),
-  dynamic_regression_component     = jaspNg::opt_bool(default = FALSE, alias = "dynamicRegregressionComponent"),
-  seasonalities                    = jaspNg::opt_list(default = list(), item_schema = SeasonalityItemOptions),
-  trig_seasonalities               = jaspNg::opt_list(default = list()),
+  dynamic_regression_component         = jaspNg::opt_bool(default = FALSE, alias = "dynamicRegregressionComponent"),
+  seasonalities                        = jaspNg::opt_list(default = list(), item_schema = SeasonalityItemOptions),
+  trig_seasonalities                   = jaspNg::opt_list(default = list()),
 
   # State & Error plots
   aggregated_states_plot                    = jaspNg::opt_bool(default = FALSE),
@@ -89,52 +89,43 @@ BayesianStateSpaceOptions <- jaspNg::jasp_options(
   dist_fam                   = jaspNg::opt_any(default = NULL)
 )
 
-# Normalize custom Boom::SdPrior toggle pair (if explicitly supplied)
-.bsts_opt_sd_prior <- function(enabled, guess, weight) {
-  if (!isTRUE(enabled)) return(NULL)
-  g <- .bsts_parse_opt_num(guess, default = NA_real_)
-  w <- .bsts_parse_opt_num(weight, default = 0.01)
-  if (!is.finite(g) || g <= 0.0) return(NULL)
-  if (!is.finite(w) || w <= 0.0) w <- 0.01
-  list(sd = g, weight = w)
+# Parse a strictly positive finite scalar option (or return `fallback`).
+.bsts_pos_num <- function(val, fallback = NULL) {
+  v <- .bsts_parse_opt_num(val, default = NA_real_)
+  if (is.finite(v) && v > 0.0) v else fallback
 }
 
-# Normalize seasonalities ComponentsList rows into plain CAS-hashable specs
+# Normalize custom Boom::SdPrior toggle pair (if explicitly supplied).
+.bsts_opt_sd_prior <- function(enabled, guess, weight) {
+  if (!isTRUE(enabled)) return(NULL)
+  g <- .bsts_pos_num(guess, fallback = NULL)
+  if (is.null(g)) return(NULL)
+  list(sd = g, weight = .bsts_pos_num(weight, fallback = 0.01))
+}
+
+# Normalize seasonalities ComponentsList rows into plain CAS-hashable specs.
 .bsts_normalize_seasonalities <- function(raw_list) {
   if (is.null(raw_list) || length(raw_list) == 0L) return(list())
   out <- list()
   for (item in raw_list) {
     if (is.null(item)) next
-    num <- suppressWarnings(as.integer(round(.bsts_parse_opt_num(item$number, default = 2.0))))
-    if (is.na(num) || num < 2L) num <- 2L
-    dur <- suppressWarnings(as.integer(round(.bsts_parse_opt_num(item$duration, default = 1.0))))
-    if (is.na(dur) || dur < 1L) dur <- 1L
-
-    ig_sd <- .bsts_parse_opt_num(item$inverse_gamma_prior_sd, default = NA_real_)
-    ig_sd <- if (is.finite(ig_sd) && ig_sd > 0.0) ig_sd else NULL
-    ig_n  <- .bsts_parse_opt_num(item$inverse_gamma_prior_n, default = 0.01)
-    if (!is.finite(ig_n) || ig_n <= 0.0) ig_n <- 0.01
-
+    num <- max(2L, jaspNg::jasp_cell_int(.bsts_parse_opt_num(item$number, default = 2.0)) %||% 2L)
+    dur <- max(1L, jaspNg::jasp_cell_int(.bsts_parse_opt_num(item$duration, default = 1.0)) %||% 1L)
     n_mu <- .bsts_parse_opt_num(item$normal_prior_mean, default = 0.0)
-    if (!is.finite(n_mu)) n_mu <- 0.0
-    n_sd <- .bsts_parse_opt_num(item$normal_prior_sd, default = NA_real_)
-    n_sd <- if (is.finite(n_sd) && n_sd > 0.0) n_sd else NULL
-
-    nm <- trimws(jaspNg::jasp_decode(as.character(item$name %||% "")[1L]))
     out[[length(out) + 1L]] <- list(
-      name      = nm,
+      name      = trimws(jaspNg::jasp_decode(as.character(item$name %||% "")[1L])),
       number    = num,
       duration  = dur,
-      ig_sd     = ig_sd,
-      ig_n      = ig_n,
-      norm_mean = n_mu,
-      norm_sd   = n_sd
+      ig_sd     = .bsts_pos_num(item$inverse_gamma_prior_sd, fallback = NULL),
+      ig_n      = .bsts_pos_num(item$inverse_gamma_prior_n, fallback = 0.01),
+      norm_mean = if (is.finite(n_mu)) n_mu else 0.0,
+      norm_sd   = .bsts_pos_num(item$normal_prior_sd, fallback = NULL)
     )
   }
   out
 }
 
-# Normalize optional trigonometric seasonality entries (AddTrig)
+# Normalize optional trigonometric seasonality entries (AddTrig).
 .bsts_normalize_trig_seasonalities <- function(raw_list) {
   if (is.null(raw_list) || length(raw_list) == 0L) return(list())
   out <- list()
@@ -142,28 +133,17 @@ BayesianStateSpaceOptions <- jaspNg::jasp_options(
     if (!is.list(item)) next
     per <- .bsts_parse_opt_num(item$period, default = NA_real_)
     if (!is.finite(per) || per < 2.0) next
-    freqs_raw <- item$frequencies
-    freqs <- if (is.null(freqs_raw) || length(freqs_raw) == 0L) {
-      1.0
-    } else {
-      f <- suppressWarnings(as.numeric(unlist(freqs_raw, use.names = FALSE)))
-      f <- f[is.finite(f) & f > 0.0]
-      if (length(f) == 0L) 1.0 else f
-    }
+    f <- suppressWarnings(as.numeric(unlist(item$frequencies %||% 1.0, use.names = FALSE)))
+    f <- f[is.finite(f) & f > 0.0]
     method <- as.character(item$method %||% "harmonic")[1L]
     if (!(method %in% c("harmonic", "direct"))) method <- "harmonic"
-    ig_sd <- .bsts_parse_opt_num(item$inverse_gamma_prior_sd %||% item$sigma_guess, default = NA_real_)
-    ig_sd <- if (is.finite(ig_sd) && ig_sd > 0.0) ig_sd else NULL
-    ig_n  <- .bsts_parse_opt_num(item$inverse_gamma_prior_n %||% item$sample_size, default = 0.01)
-    if (!is.finite(ig_n) || ig_n <= 0.0) ig_n <- 0.01
-    nm <- trimws(jaspNg::jasp_decode(as.character(item$name %||% "")[1L]))
     out[[length(out) + 1L]] <- list(
-      name        = nm,
+      name        = trimws(jaspNg::jasp_decode(as.character(item$name %||% "")[1L])),
       period      = per,
-      frequencies = freqs,
+      frequencies = if (length(f) == 0L) 1.0 else f,
       method      = method,
-      ig_sd       = ig_sd,
-      ig_n        = ig_n
+      ig_sd       = .bsts_pos_num(item$inverse_gamma_prior_sd %||% item$sigma_guess, fallback = NULL),
+      ig_n        = .bsts_pos_num(item$inverse_gamma_prior_n %||% item$sample_size, fallback = 0.01)
     )
   }
   out
@@ -187,20 +167,22 @@ bayesianStateSpace <- jaspNg::jasp_analysis(
     jaspNg::jasp_col("relGof", "Harvey's goodness of fit", "number")
   )
 
-  dep_col <- opts$dependent
-  covs    <- opts$covariates
-  facs    <- opts$fixed_factors
+  dep_col  <- opts$dependent
+  covs     <- opts$covariates
+  facs     <- opts$fixed_factors
   time_col <- opts$time
 
   has_predictors <- (length(covs) > 0L) || (length(facs) > 0L)
   seas_specs <- .bsts_normalize_seasonalities(opts$seasonalities)
   trig_specs <- .bsts_normalize_trig_seasonalities(opts$trig_seasonalities)
 
-  has_state_component <- isTRUE(opts$autoregressive_component) ||
-    isTRUE(opts$local_level_component) ||
+  has_level <- isTRUE(opts$local_level_component) ||
     isTRUE(opts$local_linear_trend_component) ||
     isTRUE(opts$semi_local_linear_trend_component) ||
-    isTRUE(opts$student_local_linear_trend_component) ||
+    isTRUE(opts$student_local_linear_trend_component)
+
+  has_state_component <- has_level ||
+    isTRUE(opts$autoregressive_component) ||
     (length(seas_specs) > 0L) ||
     (length(trig_specs) > 0L) ||
     (isTRUE(opts$dynamic_regression_component) && has_predictors)
@@ -214,33 +196,22 @@ bayesianStateSpace <- jaspNg::jasp_analysis(
   # Validate desired MCMC draws
   draws_f <- .bsts_parse_opt_num(opts$samples, default = NA_real_)
   if (!is.finite(draws_f) || draws_f < 1.0 || draws_f != floor(draws_f)) {
-    report$callout(
-      "bsts_draws_err",
-      "Desired MCMC draws must be a positive whole number.",
-      level = "error",
-      title = "Bayesian State Space"
-    )
+    report$callout("bsts_draws_err", "Desired MCMC draws must be a positive whole number.", level = "error", title = "Bayesian State Space")
     return(report)
   }
   niter_req <- as.integer(draws_f)
 
-  # Validate seed
-  seed_f <- .bsts_parse_opt_num(opts$seed, default = 1.0)
-  if (!is.finite(seed_f)) seed_f <- 1.0
-  seed_int <- as.integer(round(seed_f))
+  seed_int <- jaspNg::jasp_cell_int(.bsts_parse_opt_num(opts$seed, default = 1.0)) %||% 1L
 
   # Column metadata for semantic / temporal plot formatting
-  y_meta <- data$column_meta(dep_col)
+  y_meta    <- data$column_meta(dep_col)
   dep_label <- data$display_name(dep_col)
-  time_meta_raw <- if (!is.null(time_col) && nzchar(time_col)) data$column_meta(time_col) else NULL
-  time_meta <- if (!is.null(time_meta_raw) && (time_meta_raw$data_type %||% "") %in% c("date", "datetime")) {
-    time_meta_raw
-  } else {
-    NULL
-  }
+  has_time  <- !is.null(time_col) && nzchar(time_col)
+  time_meta_raw <- if (has_time) data$column_meta(time_col) else NULL
+  time_meta <- if (!is.null(time_meta_raw) && (time_meta_raw$data_type %||% "") %in% c("date", "datetime")) time_meta_raw else NULL
 
   # Step 1 (CAS-cached): Prepare y & time series on minimal projected view
-  series_cols <- unique(c(dep_col, if (!is.null(time_col) && nzchar(time_col)) time_col))
+  series_cols <- unique(c(dep_col, if (has_time) time_col))
   prep <- prepare_bsts_series_step(data$select(series_cols), dep_col, time_col %||% "")
 
   for (nt in (prep$notes %||% list())) {
@@ -262,17 +233,11 @@ bayesianStateSpace <- jaspNg::jasp_analysis(
   orig_positions <- prep$orig_positions
   n_time         <- length(y_vec)
 
-  n_obs_y <- sum(is.finite(y_vec))
-  if (n_obs_y < 2L) {
-    report$callout(
-      "bsts_obs_err",
-      "At least two observed values of the dependent variable are required.",
-      level = "error",
-      title = "Bayesian State Space"
-    )
+  if (sum(is.finite(y_vec)) < 2L) {
+    report$callout("bsts_obs_err", "At least two observed values of the dependent variable are required.", level = "error", title = "Bayesian State Space")
     return(report)
   }
-  y_var <- stats::var(y_vec, na.rm = TRUE)
+  y_var <- jaspStatsNg::js_safe_var(y_vec)
   if (!is.finite(y_var) || y_var <= 0.0) {
     report$callout(
       "bsts_var_err",
@@ -285,32 +250,22 @@ bayesianStateSpace <- jaspNg::jasp_analysis(
 
   # Step 2 (CAS-cached): Prepare static/dynamic regression predictors if assigned
   reg_prep <- NULL
+  exp_pred <- 1.0
   if (has_predictors) {
     exp_pred <- .bsts_parse_opt_num(opts$expected_predictors, default = NA_real_)
     if (!is.finite(exp_pred) || exp_pred <= 0.0) {
-      report$callout(
-        "bsts_exp_err",
-        "The expected number of predictors must be larger than 0.",
-        level = "error",
-        title = "Bayesian State Space"
-      )
+      report$callout("bsts_exp_err", "The expected number of predictors must be larger than 0.", level = "error", title = "Bayesian State Space")
       return(report)
     }
 
-    raw_terms <- opts$model_terms
-    if (length(raw_terms) == 0L) {
-      raw_terms <- lapply(c(covs, facs), function(v) list(components = v, is_nuisance = FALSE))
-    }
-    terms_clean <- lapply(raw_terms, function(tm) {
-      list(
-        components  = as.character(tm$components %||% character(0)),
-        is_nuisance = isTRUE(tm$is_nuisance %||% tm$isNuisance)
-      )
-    })
-
-    pred_cols <- unique(c(covs, facs))
+    terms_clean <- jaspNg::jasp_parse_model_terms(
+      opts$model_terms,
+      default_covs         = c(covs, facs),
+      include_interactions = FALSE,
+      include_nuisance     = TRUE
+    )
     reg_prep <- prepare_bsts_regression_step(
-      data$select(pred_cols),
+      data$select(unique(c(covs, facs))),
       orig_positions,
       covs,
       facs,
@@ -320,20 +275,14 @@ bayesianStateSpace <- jaspNg::jasp_analysis(
       report$callout("bsts_reg_err", reg_prep$error, level = "error", title = "Bayesian State Space")
       return(report)
     }
-  } else {
-    exp_pred <- 1.0
   }
-
-  # Validate AR lags
-  lags_val <- max(1L, as.integer(opts$lags %||% 1L))
-  max_lags_val <- max(1L, as.integer(opts$max_lags %||% 1L))
 
   # Assemble normalized state configuration (plain CAS-hashable list)
   state_cfg <- list(
     autoregressive_component             = isTRUE(opts$autoregressive_component),
     lag_selection_method                 = as.character(opts$lag_selection_method %||% "manual"),
-    lags                                 = lags_val,
-    max_lags                             = max_lags_val,
+    lags                                 = max(1L, as.integer(opts$lags %||% 1L)),
+    max_lags                             = max(1L, as.integer(opts$max_lags %||% 1L)),
     ar_sigma_prior                       = .bsts_opt_sd_prior(opts$ar_sd_prior, opts$ar_sigma_guess, opts$ar_sigma_weight),
     local_level_component                = isTRUE(opts$local_level_component),
     local_level_sigma_prior              = .bsts_opt_sd_prior(opts$local_level_sd_prior, opts$local_level_sigma_guess, opts$local_level_sigma_weight),
@@ -347,8 +296,6 @@ bayesianStateSpace <- jaspNg::jasp_analysis(
     trig_seasonalities                   = trig_specs
   )
 
-  timeout_sec <- .bsts_parse_opt_num(opts$timeout, default = 120.0)
-
   # Step 3 (CAS-cached): Fit BSTS model via CRAN `bsts::bsts()`
   fit_out <- fit_bsts_model_step(
     y_vec               = y_vec,
@@ -356,7 +303,7 @@ bayesianStateSpace <- jaspNg::jasp_analysis(
     state_cfg           = state_cfg,
     expected_predictors = exp_pred,
     niter               = niter_req,
-    timeout_seconds     = timeout_sec,
+    timeout_seconds     = .bsts_parse_opt_num(opts$timeout, default = 120.0),
     set_seed            = isTRUE(opts$set_seed),
     seed                = seed_int
   )
@@ -365,7 +312,7 @@ bayesianStateSpace <- jaspNg::jasp_analysis(
     return(report)
   }
 
-  fit <- fit_out$model
+  fit   <- fit_out$model
   niter <- as.integer(fit$niter %||% length(fit$sigma.obs))
 
   # Resolve burn-in (post-processing only — toggling burn-in hits CAS on fit!)
@@ -401,18 +348,14 @@ bayesianStateSpace <- jaspNg::jasp_analysis(
   }
 
   summary_fns <- list(jaspNg::jasp_footnote("fn_burn", burn_msg))
-
-  rel_gof <- as.numeric(summ$relative.gof)
-  if (length(rel_gof) != 1L || !is.finite(rel_gof)) {
-    rel_gof <- NULL
+  rel_gof <- jaspNg::jasp_cell_num(summ$relative.gof, allow_nan = FALSE, allow_inf = FALSE)
+  if (is.null(rel_gof)) {
     gof_msg <- if (any(!is.finite(y_vec))) {
       "Harvey's goodness of fit is unavailable when the dependent variable contains missing observations."
     } else {
       "Harvey's goodness of fit could not be computed."
     }
-    summary_fns[[length(summary_fns) + 1L]] <- jaspNg::jasp_footnote(
-      "fn_gof", gof_msg, row = 0L, col = "relGof"
-    )
+    summary_fns[[length(summary_fns) + 1L]] <- jaspNg::jasp_footnote("fn_gof", gof_msg, row = 0L, col = "relGof")
   }
 
   report$table(
@@ -420,26 +363,21 @@ bayesianStateSpace <- jaspNg::jasp_analysis(
     "Model Summary",
     columns = summary_cols,
     rows = list(list(
-      resSd  = as.numeric(summ$residual.sd),
-      predSd = as.numeric(summ$prediction.sd),
-      R2     = as.numeric(summ$rsquare),
+      resSd  = jaspNg::jasp_cell_num(summ$residual.sd),
+      predSd = jaspNg::jasp_cell_num(summ$prediction.sd),
+      R2     = jaspNg::jasp_cell_num(summ$rsquare),
       relGof = rel_gof
     )),
     footnotes = summary_fns
   )
 
   # ── Table 2: Posterior Summary of Coefficients ──────────────────────────────
-  has_level <- isTRUE(opts$local_level_component) ||
-    isTRUE(opts$local_linear_trend_component) ||
-    isTRUE(opts$semi_local_linear_trend_component) ||
-    isTRUE(opts$student_local_linear_trend_component)
-
   if (isTRUE(opts$posterior_summary_table) && isTRUE(fit$has.regression) && !is.null(fit$coefficients)) {
     beta_all <- fit$coefficients
     keep_idx <- if (burn > 0L) seq.int(burn + 1L, nrow(beta_all)) else seq_len(nrow(beta_all))
     beta_ret <- beta_all[keep_idx, , drop = FALSE]
-    n_ret <- nrow(beta_ret)
-    k_coef <- ncol(beta_ret)
+    n_ret    <- nrow(beta_ret)
+    k_coef   <- ncol(beta_ret)
 
     prior_inc_vec <- as.numeric(fit$prior$prior.inclusion.probabilities)
     coef_labels <- if (!is.null(reg_prep) && length(reg_prep$coef_labels) == k_coef) {
@@ -447,50 +385,37 @@ bayesianStateSpace <- jaspNg::jasp_analysis(
     } else {
       vapply(colnames(beta_ret) %||% paste0("b", seq_len(k_coef)), jaspNg::jasp_decode, character(1L), USE.NAMES = FALSE)
     }
-    is_int_vec <- if (!is.null(reg_prep) && length(reg_prep$is_intercept) == k_coef) {
-      reg_prep$is_intercept
-    } else {
-      coef_labels == "(Intercept)"
-    }
-    is_nuis_vec <- if (!is.null(reg_prep) && length(reg_prep$is_nuisance) == k_coef) {
-      reg_prep$is_nuisance
-    } else {
-      rep(FALSE, k_coef)
-    }
+    is_int_vec  <- if (!is.null(reg_prep) && length(reg_prep$is_intercept) == k_coef) reg_prep$is_intercept else coef_labels == "(Intercept)"
+    is_nuis_vec <- if (!is.null(reg_prep) && length(reg_prep$is_nuisance) == k_coef) reg_prep$is_nuisance else rep(FALSE, k_coef)
 
     post_inc_all <- colMeans(beta_ret != 0.0)
-    ord_j <- order(-post_inc_all, seq_len(k_coef))
+    ord_j        <- order(-post_inc_all, seq_len(k_coef))
+    ci_lvl       <- as.numeric(opts$posterior_summary_ci_level)
+    overtitle    <- sprintf("%s%% Credible Interval", format(100.0 * ci_lvl, digits = 3L, trim = TRUE))
+    show_cond    <- isTRUE(opts$show_coef_mean_inc)
 
-    ci_lvl <- as.numeric(opts$posterior_summary_ci_level)
-    alpha2 <- (1.0 - ci_lvl) / 2.0
-    ci_probs <- c(alpha2, 1.0 - alpha2)
-    overtitle <- sprintf("%s%% Credible Interval", format(100.0 * ci_lvl, digits = 3L, trim = TRUE))
-    show_cond <- isTRUE(opts$show_coef_mean_inc)
-
-    coef_cols <- list(
-      jaspNg::jasp_col("coef",      "Coefficients",              "string"),
-      jaspNg::jasp_col("priorIncP", "P(incl)",                   "number"),
-      jaspNg::jasp_col("postIncP",  "P(incl|data)",              "number"),
-      jaspNg::jasp_col("BFinc",     "BF\u1d62\u2099\u1d9c\u2097", "number"),
-      jaspNg::jasp_col("mean",      "Mean",                      "number"),
-      jaspNg::jasp_col("sd",        "SD",                        "number")
-    )
-    if (show_cond) {
-      coef_cols <- c(coef_cols, list(
+    coef_cols <- c(
+      list(
+        jaspNg::jasp_col("coef",      "Coefficients",                       "string"),
+        jaspNg::jasp_col("priorIncP", "P(incl)",                            "number"),
+        jaspNg::jasp_col("postIncP",  "P(incl|data)",                       "number"),
+        jaspNg::jasp_col("BFinc",     jaspBayesNg::jb_bf_incl_header("BF10"), "number"),
+        jaspNg::jasp_col("mean",      "Mean",                               "number"),
+        jaspNg::jasp_col("sd",        "SD",                                 "number")
+      ),
+      if (show_cond) list(
         jaspNg::jasp_col("meanInc", "Mean\u1d62\u2099\u1d9c\u2097", "number"),
         jaspNg::jasp_col("sdInc",   "SD\u1d62\u2099\u1d9c\u2097",   "number")
-      ))
-    }
-    coef_cols <- c(coef_cols, list(
-      jaspNg::jasp_col("lowerCri", "Lower", "number", overtitle = overtitle),
-      jaspNg::jasp_col("upperCri", "Upper", "number", overtitle = overtitle)
-    ))
+      ),
+      list(
+        jaspNg::jasp_col("lowerCri", "Lower", "number", overtitle = overtitle),
+        jaspNg::jasp_col("upperCri", "Upper", "number", overtitle = overtitle)
+      )
+    )
+    coef_keys <- vapply(coef_cols, `[[`, character(1L), "key")
 
     coef_fns <- list(
-      jaspNg::jasp_footnote(
-        "fn_avg",
-        "Mean, SD, and Credible Interval include all retained draws, including zeros when a predictor was excluded."
-      )
+      jaspNg::jasp_footnote("fn_avg", "Mean, SD, and Credible Interval include all retained draws, including zeros when a predictor was excluded.")
     )
     if (show_cond) {
       coef_fns[[length(coef_fns) + 1L]] <- jaspNg::jasp_footnote(
@@ -511,86 +436,56 @@ bayesianStateSpace <- jaspNg::jasp_analysis(
 
     coef_rows <- vector("list", k_coef)
     for (r_idx in seq_len(k_coef)) {
-      j <- ord_j[r_idx]
-      draws_j <- as.numeric(beta_ret[, j])
-      p_inc <- if (j <= length(prior_inc_vec)) prior_inc_vec[j] else NA_real_
-      q_inc <- as.numeric(post_inc_all[j])
+      j        <- ord_j[r_idx]
+      draws_j  <- as.numeric(beta_ret[, j])
+      p_inc    <- if (j <= length(prior_inc_vec)) prior_inc_vec[j] else NA_real_
+      q_inc    <- as.numeric(post_inc_all[j])
       absorbed <- isTRUE(has_level) && isTRUE(is_int_vec[j]) && all(draws_j == 0.0)
-
-      bf_info <- .bsts_inclusion_bf_and_note(
-        absorbed      = absorbed,
-        prior_inc     = p_inc,
-        post_inc      = q_inc,
-        n_retained    = n_ret,
-        in_null_model = isTRUE(is_nuis_vec[j])
-      )
+      bf_info  <- .bsts_inclusion_bf_and_note(absorbed, p_inc, q_inc, n_ret, isTRUE(is_nuis_vec[j]))
 
       if (absorbed) {
-        row_d <- list(
-          coef      = coef_labels[j],
-          priorIncP = NULL,
-          postIncP  = NULL,
-          BFinc     = NULL,
-          mean      = NULL,
-          sd        = NULL,
-          lowerCri  = NULL,
-          upperCri  = NULL
-        )
-        if (show_cond) {
-          row_d$meanInc <- NULL
-          row_d$sdInc   <- NULL
-        }
+        row_d <- stats::setNames(vector("list", length(coef_keys)), coef_keys)
+        row_d$coef <- jaspNg::jasp_cell_str(coef_labels[j], default = "")
       } else {
-        qs_j <- .bsts_vec_quantiles(draws_j, probs = ci_probs)
-        sd_j <- if (n_ret > 1L) stats::sd(draws_j) else NA_real_
+        summ_j <- jaspBayesNg::jb_summarize_posterior_draws(draws_j, ci_level = ci_lvl, interval = "equal_tailed")
         row_d <- list(
-          coef      = coef_labels[j],
-          priorIncP = p_inc,
-          postIncP  = q_inc,
-          BFinc     = bf_info$bf,
-          mean      = mean(draws_j),
-          sd        = sd_j,
-          lowerCri  = qs_j[1L],
-          upperCri  = qs_j[2L]
+          coef      = jaspNg::jasp_cell_str(coef_labels[j], default = ""),
+          priorIncP = jaspNg::jasp_cell_num(p_inc),
+          postIncP  = jaspNg::jasp_cell_num(q_inc),
+          BFinc     = jaspNg::jasp_cell_num(bf_info$bf),
+          mean      = jaspNg::jasp_cell_num(summ_j$mean),
+          sd        = if (n_ret > 1L) jaspNg::jasp_cell_num(summ_j$sd) else NULL,
+          lowerCri  = jaspNg::jasp_cell_num(summ_j$lower),
+          upperCri  = jaspNg::jasp_cell_num(summ_j$upper)
         )
         if (show_cond) {
-          inc_draws <- draws_j[draws_j != 0.0]
-          n_inc <- length(inc_draws)
-          if (n_inc == 0L) {
-            row_d$meanInc <- NULL
-            row_d$sdInc   <- NULL
+          ms_inc <- jaspStatsNg::js_safe_mean_and_std(draws_j[draws_j != 0.0])
+          row_d$meanInc <- jaspNg::jasp_cell_num(ms_inc$mean, allow_nan = FALSE, allow_inf = FALSE)
+          row_d$sdInc   <- jaspNg::jasp_cell_num(ms_inc$sd, allow_nan = FALSE, allow_inf = FALSE)
+          if (ms_inc$n == 0L) {
             coef_fns[[length(coef_fns) + 1L]] <- jaspNg::jasp_footnote(
               sprintf("fn_inc_zero_%d", r_idx),
               "No retained draws included this predictor; conditional inclusion estimates are unavailable.",
               row = r_idx - 1L, col = "meanInc"
             )
-          } else if (n_inc == 1L) {
-            row_d$meanInc <- inc_draws[1L]
-            row_d$sdInc   <- NULL
+          } else if (ms_inc$n == 1L) {
             coef_fns[[length(coef_fns) + 1L]] <- jaspNg::jasp_footnote(
               sprintf("fn_inc_one_%d", r_idx),
               "Only one retained draw included this predictor; its conditional inclusion SD is unavailable.",
               row = r_idx - 1L, col = "sdInc"
             )
-          } else {
-            row_d$meanInc <- mean(inc_draws)
-            row_d$sdInc   <- stats::sd(inc_draws)
           }
         }
       }
 
       if (!is.null(bf_info$note)) {
-        if (identical(bf_info$target_scope, "row")) {
-          coef_fns[[length(coef_fns) + 1L]] <- jaspNg::jasp_footnote(
-            sprintf("fn_coef_%d", r_idx), bf_info$note, row = r_idx - 1L
-          )
-        } else {
-          coef_fns[[length(coef_fns) + 1L]] <- jaspNg::jasp_footnote(
-            sprintf("fn_coef_%d", r_idx), bf_info$note, row = r_idx - 1L, col = "BFinc"
-          )
-        }
+        coef_fns[[length(coef_fns) + 1L]] <- jaspNg::jasp_footnote(
+          sprintf("fn_coef_%d", r_idx),
+          bf_info$note,
+          row = r_idx - 1L,
+          col = if (identical(bf_info$target_scope, "row")) NULL else "BFinc"
+        )
       }
-
       coef_rows[[r_idx]] <- row_d
     }
 
@@ -609,25 +504,19 @@ bayesianStateSpace <- jaspNg::jasp_analysis(
     isTRUE(opts$control_chart_plot) ||
     isTRUE(opts$probalistic_control_plot)
 
-  states <- if (need_states) .bsts_extract_state_arrays(fit, burn) else NULL
-
+  states  <- if (need_states) .bsts_extract_state_arrays(fit, burn) else NULL
   plot_ci <- as.numeric(opts$aggregated_states_plot_ci_level)
-  plot_alpha2 <- (1.0 - plot_ci) / 2.0
-  plot_probs <- c(plot_alpha2, 1.0 - plot_alpha2)
 
   # ── Section: State Plots ────────────────────────────────────────────────────
   if (isTRUE(opts$aggregated_states_plot) || isTRUE(opts$component_states_plot)) {
     state_rep <- jaspNg::jasp_report()
 
     if (isTRUE(opts$aggregated_states_plot) && !is.null(states) && nrow(states$agg_state) > 0L) {
-      mean_agg <- colMeans(states$agg_state, na.rm = TRUE)
-      qs_agg   <- .bsts_col_quantiles(states$agg_state, probs = plot_probs)
       show_obs <- isTRUE(opts$aggregated_states_plot_observations_shown)
-      agg_spec <- .bsts_plot_ribbon_line(
+      agg_spec <- .bsts_plot_draw_ribbon(
+        mat       = states$agg_state,
         t_vals    = t_vals,
-        mean_vec  = mean_agg,
-        lo_vec    = qs_agg$lo,
-        hi_vec    = qs_agg$hi,
+        ci_level  = plot_ci,
         is_date   = is_date,
         time_meta = time_meta,
         y_meta    = y_meta,
@@ -635,32 +524,22 @@ bayesianStateSpace <- jaspNg::jasp_analysis(
         y_label   = "State contribution",
         obs_y     = if (show_obs) y_vec else NULL,
         obs_label = dep_label,
-        base_rids = if (show_obs) base_rids else NULL,
-        width     = 560L,
-        height    = 320L
+        base_rids = if (show_obs) base_rids else NULL
       )
       state_rep$plot("bsts_aggregated_state_plot", "Aggregated State", agg_spec, width = 560L, height = 320L)
     }
 
     if (isTRUE(opts$component_states_plot) && !is.null(states) && length(states$comp_mats) > 0L) {
       comp_out <- .bsts_plot_component_states(
-        comp_names   = states$comp_names,
-        comp_mats    = states$comp_mats,
-        t_vals       = t_vals,
-        is_date      = is_date,
-        time_meta    = time_meta,
-        y_meta       = y_meta,
-        ci_level     = 0.95,
-        width        = 560L,
-        panel_height = 190L
+        comp_names = states$comp_names,
+        comp_mats  = states$comp_mats,
+        t_vals     = t_vals,
+        is_date    = is_date,
+        time_meta  = time_meta,
+        y_meta     = y_meta,
+        ci_level   = 0.95
       )
-      state_rep$plot(
-        "bsts_component_states_plot",
-        "Component States",
-        comp_out$spec,
-        width  = 560L,
-        height = comp_out$height
-      )
+      state_rep$plot("bsts_component_states_plot", "Component States", comp_out$spec, width = 560L, height = comp_out$height)
     }
 
     report$section("bsts_state_plots", "State Plots", state_rep$to_document()$nodes)
@@ -670,12 +549,7 @@ bayesianStateSpace <- jaspNg::jasp_analysis(
   horizon_f <- if (has_predictors) 0.0 else .bsts_parse_opt_num(opts$prediction_horizon, default = 0.0)
   if (is.finite(horizon_f) && horizon_f > 0.0) {
     if (horizon_f != floor(horizon_f)) {
-      report$callout(
-        "bsts_pred_err",
-        "Prediction horizon must be a non-negative whole number.",
-        level = "error",
-        title = "Prediction Plot"
-      )
+      report$callout("bsts_pred_err", "Prediction horizon must be a non-negative whole number.", level = "error", title = "Prediction Plot")
     } else {
       pred_out <- predict_bsts_step(
         fit_res  = fit_out,
@@ -687,14 +561,7 @@ bayesianStateSpace <- jaspNg::jasp_analysis(
       if (!is.null(pred_out$error)) {
         report$callout("bsts_pred_err", pred_out$error, level = "error", title = "Prediction Plot")
       } else {
-        pred_spec <- .bsts_plot_prediction(
-          y_orig            = y_vec,
-          pred              = pred_out,
-          has_time_assigned = !is.null(time_col) && nzchar(time_col),
-          y_meta            = y_meta,
-          width             = 560L,
-          height            = 340L
-        )
+        pred_spec <- .bsts_plot_prediction(y_orig = y_vec, pred = pred_out, has_time_assigned = has_time, y_meta = y_meta)
         report$plot("bsts_prediction_plot", "Prediction Plot", pred_spec, width = 560L, height = 340L)
       }
     }
@@ -707,42 +574,34 @@ bayesianStateSpace <- jaspNg::jasp_analysis(
     if (!is.finite(pf) || pf != floor(pf) || as.integer(pf) < 2L || as.integer(pf) > n_time) {
       ctrl_rep$callout(
         "bsts_control_err",
-        sprintf(
-          "Control period end must be a whole number of at least 2 and cannot exceed the number of time points (%d).",
-          n_time
-        ),
+        sprintf("Control period end must be a whole number of at least 2 and cannot exceed the number of time points (%d).", n_time),
         level = "error",
         title = "Control Plots"
       )
     } else {
       ctrl_end <- as.integer(pf)
-      L_sigma <- .bsts_parse_opt_num(opts$control_sigma, default = 2.0)
+      L_sigma  <- .bsts_parse_opt_num(opts$control_sigma, default = 2.0)
       if (!is.finite(L_sigma)) L_sigma <- 2.0
 
-      mean_agg <- colMeans(states$agg_state, na.rm = TRUE)
-      qs_95    <- .bsts_col_quantiles(states$agg_state, probs = c(0.025, 0.975))
-      ms_ctrl  <- jaspStatsNg::js_safe_mean_and_std(mean_agg[seq_len(ctrl_end)])
+      agg_95   <- .bsts_summarize_draw_matrix(states$agg_state, ci_level = 0.95)
+      ms_ctrl  <- jaspStatsNg::js_safe_mean_and_std(agg_95$mean[seq_len(ctrl_end)])
       ul_state <- ms_ctrl$mean + L_sigma * ms_ctrl$sd
       ll_state <- ms_ctrl$mean - L_sigma * ms_ctrl$sd
 
       if (isTRUE(opts$control_chart_plot)) {
         thr_spec <- .bsts_plot_ribbon_line(
           t_vals    = t_vals,
-          mean_vec  = mean_agg,
-          lo_vec    = qs_95$lo,
-          hi_vec    = qs_95$hi,
+          mean_vec  = agg_95$mean,
+          lo_vec    = agg_95$lo,
+          hi_vec    = agg_95$hi,
           is_date   = is_date,
           time_meta = time_meta,
           y_meta    = y_meta,
-          x_label   = "Time",
-          y_label   = "State contribution",
-          hlines    = c(ul_state, ll_state),
-          width     = 560L,
-          height    = 320L
+          hlines    = c(ul_state, ll_state)
         )
         ctrl_rep$plot("bsts_control_threshold_plot", "Threshold Plot", thr_spec, width = 560L, height = 320L)
 
-        exceed_idx <- which(is.finite(qs_95$lo) & (qs_95$lo > ul_state))
+        exceed_idx <- which(is.finite(agg_95$lo) & (agg_95$lo > ul_state))
         if (length(exceed_idx) > 0L) {
           t_first <- t_vals[exceed_idx[1L]]
           t_str <- if (is_date) {
@@ -764,14 +623,11 @@ bayesianStateSpace <- jaspNg::jasp_analysis(
       }
 
       if (isTRUE(opts$probalistic_control_plot)) {
-        exceed_probs <- colMeans(states$agg_state > ul_state, na.rm = TRUE)
         prob_spec <- .bsts_plot_control_probability(
           t_vals    = t_vals,
-          probs     = exceed_probs,
+          probs     = colMeans(states$agg_state > ul_state, na.rm = TRUE),
           is_date   = is_date,
-          time_meta = time_meta,
-          width     = 560L,
-          height    = 320L
+          time_meta = time_meta
         )
         ctrl_rep$plot("bsts_control_probability_plot", "Probability Plot", prob_spec, width = 560L, height = 320L)
       }
@@ -784,45 +640,27 @@ bayesianStateSpace <- jaspNg::jasp_analysis(
     err_rep <- jaspNg::jasp_report()
 
     if (isTRUE(opts$residual_plot)) {
-      res_mat <- bsts::residuals.bsts(fit, burn = burn)
-      if (!is.matrix(res_mat)) res_mat <- matrix(as.numeric(res_mat), nrow = 1L)
-      mean_r <- colMeans(res_mat, na.rm = TRUE)
-      mean_r[!is.finite(mean_r)] <- NA_real_
-      qs_r <- .bsts_col_quantiles(res_mat, probs = plot_probs)
-      res_spec <- .bsts_plot_ribbon_line(
+      res_spec <- .bsts_plot_draw_ribbon(
+        mat       = bsts::residuals.bsts(fit, burn = burn),
         t_vals    = t_vals,
-        mean_vec  = mean_r,
-        lo_vec    = qs_r$lo,
-        hi_vec    = qs_r$hi,
+        ci_level  = plot_ci,
         is_date   = is_date,
         time_meta = time_meta,
         y_meta    = y_meta,
-        x_label   = "Time",
-        y_label   = "Residual",
-        width     = 560L,
-        height    = 320L
+        y_label   = "Residual"
       )
       err_rep$plot("bsts_residual_plot", "Residual Plot", res_spec, width = 560L, height = 320L)
     }
 
     if (isTRUE(opts$forecast_error_plot)) {
-      err_mat <- bsts::bsts.prediction.errors(fit, burn = burn)$in.sample
-      if (!is.matrix(err_mat)) err_mat <- matrix(as.numeric(err_mat), nrow = 1L)
-      mean_e <- colMeans(err_mat, na.rm = TRUE)
-      mean_e[!is.finite(mean_e)] <- NA_real_
-      qs_e <- .bsts_col_quantiles(err_mat, probs = plot_probs)
-      fe_spec <- .bsts_plot_ribbon_line(
+      fe_spec <- .bsts_plot_draw_ribbon(
+        mat       = bsts::bsts.prediction.errors(fit, burn = burn)$in.sample,
         t_vals    = t_vals,
-        mean_vec  = mean_e,
-        lo_vec    = qs_e$lo,
-        hi_vec    = qs_e$hi,
+        ci_level  = plot_ci,
         is_date   = is_date,
         time_meta = time_meta,
         y_meta    = y_meta,
-        x_label   = "Time",
-        y_label   = "Forecast error",
-        width     = 560L,
-        height    = 320L
+        y_label   = "Forecast error"
       )
       err_rep$plot("bsts_forecast_error_plot", "Forecast Error Plot", fe_spec, width = 560L, height = 320L)
     }
