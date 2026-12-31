@@ -1,0 +1,4 @@
+importFrom(jaspNg, "%jasp%")
+
+export(MODULE)
+export(bayesianStateSpace)

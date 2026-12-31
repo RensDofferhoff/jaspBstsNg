@@ -1,0 +1,39 @@
+Package: jaspBstsNg
+Type: Package
+Title: NEO JASP Bayesian State Space Models Module (R NG SDK)
+Version: 0.1.0
+Authors@R: person("JASP", "Team", email = "info@jasp-stats.org", role = c("aut", "cre"))
+Description: Complete R Next-Generation port of jaspBsts (Bayesian Structural
+    Time Series / State Space Models) powered by CRAN bsts, Boom, and
+    BoomSpikeSlab with automatic content-addressed step caching, D11 token
+    safety, preserved factor level ordering, and interactive theme-free
+    Vega-Lite v6 time-series plots.
+License: GPL (>= 3)
+Encoding: UTF-8
+Imports:
+    Boom,
+    BoomSpikeSlab,
+    bsts,
+    grDevices,
+    jaspBayesNg,
+    jaspGraphsNg,
+    jaspNg,
+    jaspStatsNg,
+    matrixStats,
+    reshape2,
+    stats,
+    utils
+Suggests:
+    jsonlite,
+    testthat
+Config/testthat/edition: 3
+Collate:
+    'common.R'
+    'plots.R'
+    'bayesian_state_space.R'
+    'zzz.R'
+Remotes:
+    RensDofferhoff/jaspNg,
+    RensDofferhoff/jaspGraphsNg,
+    RensDofferhoff/jaspStatsNg,
+    RensDofferhoff/jaspBayesNg
