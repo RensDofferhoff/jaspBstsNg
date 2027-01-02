@@ -22,7 +22,7 @@
                                    width = 560L,
                                    height = 320L) {
   hl_fin <- unique(as.numeric(hlines)[is.finite(as.numeric(hlines))])
-  jaspGraphsNg::jg_ribbon_line(
+  spec <- jaspGraphsNg::jg_ribbon_line(
     t          = t_vals,
     mean       = as.numeric(mean_vec),
     lo         = as.numeric(lo_vec),
@@ -44,6 +44,23 @@
     width      = as.integer(width),
     height     = as.integer(height)
   )
+
+  # Use a crisp soft-blue credible ribbon visible in both Light & Dark themes,
+  # and snap y-axis domains cleanly to nice tick endpoints so spikes never exceed terminal ticks.
+  s <- unclass(spec)
+  if (is.list(s$layer)) {
+    s$layer <- I(lapply(unclass(s$layer), function(lyr) {
+      if (is.list(lyr$mark) && identical(lyr$mark$type, "area")) {
+        lyr$mark$color   <- "#60a5fa"
+        lyr$mark$opacity <- 0.28
+      }
+      if (is.list(lyr$encoding) && is.list(lyr$encoding$y) && is.list(lyr$encoding$y$scale)) {
+        lyr$encoding$y$scale$nice <- TRUE
+      }
+      lyr
+    }))
+  }
+  structure(s, class = "jasp_vl_spec")
 }
 
 # Summarize an (M_ret x T) draw matrix and build its credible-interval ribbon + mean line plot.
